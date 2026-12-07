@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>转码工作进程取证台</title>
+<style>
+  :root {
+    --bg: #0f141b; --panel: #18202b; --line: #2a3645; --text: #dde5ee;
+    --muted: #8fa0b3; --ok: #37c27a; --bad: #ef5f6b; --warn: #e8a845;
+    --accent: #4f8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC",
+         "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0 0 4px; font-size: 19px; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  main { padding: 20px 24px; max-width: 1180px; margin: 0 auto;
+         display: grid; gap: 18px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 16px; }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px;
+        font-size: 13px; }
+  .kv .k { color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 999px;
+           font-size: 12px; font-weight: 600; }
+  .b-running { background: rgba(55,194,122,.15); color: var(--ok); }
+  .b-stopped { background: rgba(232,168,69,.18); color: var(--warn); }
+  .b-exited  { background: rgba(239,95,107,.16); color: var(--bad); }
+  .b-manual  { background: rgba(79,140,255,.16); color: var(--accent); }
+  button { border: 1px solid var(--line); background: #22303f; color: var(--text);
+           border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent);
+                   color: #fff; font-weight: 600; }
+  button.danger { color: var(--bad); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input { width: 100%; background: #0e1620; border: 1px solid var(--line);
+          color: var(--text); border-radius: 7px; padding: 8px 10px; font-size: 14px; }
+  .delays { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .status-line { font-size: 13px; color: var(--muted); margin-top: 8px;
+                 min-height: 20px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  .verdict { padding: 10px 14px; border-radius: 8px; font-weight: 600;
+             margin-bottom: 12px; }
+  .verdict.success { background: rgba(55,194,122,.13); color: var(--ok);
+                     border: 1px solid rgba(55,194,122,.35); }
+  .verdict.failed { background: rgba(239,95,107,.12); color: var(--bad);
+                    border: 1px solid rgba(239,95,107,.35); }
+  .verdict.running { background: rgba(79,140,255,.12); color: var(--accent);
+                     border: 1px solid rgba(79,140,255,.35); }
+  .events { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
+            background: #0e1620; border: 1px solid var(--line); border-radius: 8px;
+            padding: 10px; max-height: 260px; overflow: auto; }
+  .events .t { color: var(--muted); margin-right: 8px; }
+  .muted { color: var(--muted); }
+  .flash { color: var(--warn); font-size: 12px; margin-top: 6px; min-height: 16px; }
+  code { background: #0e1620; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>转码工作进程取证台</h1>
+  <p>队列卡住时核对两个工作进程的现场。可预先暂停进程，设置停顿上限与两路采集延时后发起一轮采集；
+     仅采用两进程同时停稳时的读数，超时或进程退出则报告作废，轮末自动恢复本轮暂停的存活进程。</p>
+</header>
+<main>
+  <section class="grid2" id="workers"></section>
+
+  <section class="panel">
+    <h2>发起一轮取证采集（一次只采一轮）</h2>
+    <div class="grid2">
+      <div>
+        <label for="pauseLimit">本轮停顿上限（秒，从第一条暂停指令起计时）</label>
+        <input id="pauseLimit" type="number" min="0.5" max="120" step="0.1" value="5">
+      </div>
+      <div class="delays">
+        <div>
+          <label for="delay1">worker1 采集延时（秒）</label>
+          <input id="delay-worker1" type="number" min="0" max="60" step="0.1" value="0">
+        </div>
+        <div>
+          <label for="delay2">worker2 采集延时（秒）</label>
+          <input id="delay-worker2" type="number" min="0" max="60" step="0.1" value="0">
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <button class="primary" id="startBtn">开始本轮采集</button>
+      <span class="status-line" id="startMsg"></span>
+    </div>
+    <div class="flash" id="flash"></div>
+  </section>
+
+  <section class="panel">
+    <h2>本轮 / 最近一轮报告</h2>
+    <div id="report"><p class="muted">尚无采集轮次。</p></div>
+  </section>
+</main>
+
+<script>
+const WORKERS = {{ worker_names | tojson }};
+let roundActive = false;
+let lastRoundId = null;
+let pollTimer = null;
+
+async function api(path, opts) {
+  const resp = await fetch(path, Object.assign(
+    { headers: { "Content-Type": "application/json" } }, opts || {}));
+  const data = await resp.json().catch(() => ({}));
+  return { ok: resp.ok, data };
+}
+
+function badge(state) {
+  const map = { running: "运行中", stopped: "已暂停", exited: "已退出" };
+  return `<span class="badge b-${state}">${map[state] || state}</span>`;
+}
+
+function renderWorkers(workers) {
+  const el = document.getElementById("workers");
+  el.innerHTML = workers.map(w => {
+    const s = w.state || {};
+    return `<div class="panel">
+      <h2>${w.name} <span style="float:right">${badge(w.proc_state)}</span></h2>
+      <div class="kv">
+        <span class="k">PID</span><span>${w.pid ?? "—"}</span>
+        <span class="k">任务号</span><span>${s.task_id ?? "—"}</span>
+        <span class="k">已转帧数</span><span>${s.frames_done ?? "—"}</span>
+        <span class="k">现场更新时间</span>
+        <span>${s.updated_at ? new Date(s.updated_at * 1000).toLocaleTimeString() : "—"}</span>
+        <span class="k">页面预暂停</span>
+        <span>${w.manual_paused ? '<span class="badge b-manual">预暂停中</span>' : "否"}</span>
+      </div>
+      <div class="row">
+        <button onclick="pauseWorker('${w.name}')"
+          ${w.round_active || w.proc_state === "exited" ? "disabled" : ""}>暂停</button>
+        <button onclick="resumeWorker('${w.name}')"
+          ${w.round_active || w.proc_state !== "stopped" ? "disabled" : ""}>恢复</button>
+        <button class="danger" onclick="killWorker('${w.name}')"
+          title="SIGKILL 模拟进程崩溃，看护脚本会自动重新拉起">模拟进程退出</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function pauseWorker(name) {
+  const r = await api(`/api/workers/${name}/pause`, { method: "POST" });
+  flash(r.data.error || ""); refresh();
+}
+async function resumeWorker(name) {
+  const r = await api(`/api/workers/${name}/resume`, { method: "POST" });
+  flash(r.data.error || ""); refresh();
+}
+async function killWorker(name) {
+  if (!confirm(`确认对 ${name} 发送 SIGKILL 模拟进程退出？`)) return;
+  const r = await api(`/api/workers/${name}/kill`, { method: "POST" });
+  flash(r.data.error || "已发送 SIGKILL，等待看护脚本重新拉起"); refresh();
+}
+function flash(msg) { document.getElementById("flash").textContent = msg || ""; }
+
+async function startRound() {
+  const delays = {};
+  for (const n of WORKERS) delays[n] = parseFloat(document.getElementById(`delay-${n}`).value) || 0;
+  const body = {
+    pause_limit: parseFloat(document.getElementById("pauseLimit").value),
+    delays: delays
+  };
+  const r = await api("/api/rounds", { method: "POST", body: JSON.stringify(body) });
+  const msg = document.getElementById("startMsg");
+  if (!r.ok) { msg.textContent = r.data.error || "启动失败"; return; }
+  msg.textContent = `第 ${r.data.round_id} 轮采集已启动…`;
+  lastRoundId = r.data.round_id;
+  refresh();
+}
+document.getElementById("startBtn").addEventListener("click", startRound);
+
+function renderReport(rec) {
+  const el = document.getElementById("report");
+  if (!rec) { el.innerHTML = '<p class="muted">尚无采集轮次。</p>'; return; }
+  const verdictMap = { running: "采集中…", success: "成功：读数有效",
+                       failed: "失败：本轮报告作废" };
+  let html = `<div class="verdict ${rec.status}">第 ${rec.id} 轮：${verdictMap[rec.status]}` +
+             (rec.reason ? ` — ${rec.reason}` : "") + `</div>`;
+
+  html += `<table><thead><tr><th>进程</th><th>预检状态</th><th>任务号</th>
+           <th>已转帧数</th><th>读数时刻(s)</th><th>本轮实际停顿(s)</th>
+           <th>轮末恢复</th></tr></thead><tbody>`;
+  for (const n of WORKERS) {
+    const rd = rec.readings ? rec.readings[n] : null;
+    html += `<tr>
+      <td>${n}</td>
+      <td>${rec.preflight[n] || "—"}</td>
+      <td>${rd ? rd.task_id : "—"}</td>
+      <td>${rd ? rd.frames_done : "—"}</td>
+      <td>${rd ? rd.read_elapsed : "—"}</td>
+      <td>${rec.pause_durations[n] ?? "—"}</td>
+      <td>${n in rec.resumed ? (rec.resumed[n] ? "已 SIGCONT 恢复"
+            : "未恢复（原暂停/已退出）") : "—"}</td></tr>`;
+  }
+  html += `</tbody></table>`;
+  html += `<p class="muted" style="margin:10px 0 6px">停顿上限 ${rec.pause_limit}s；
+           采集延时：${WORKERS.map(n => `${n}=${rec.delays[n]}s`).join("，")}</p>`;
+  html += `<div class="events">` + rec.events.map(e =>
+    `<div><span class="t">+${e.t}s</span>${e.message}</div>`).join("") + `</div>`;
+  el.innerHTML = html;
+}
+
+async function refresh() {
+  const r = await api("/api/status");
+  if (!r.ok) return;
+  roundActive = r.data.round_active;
+  renderWorkers(r.data.workers);
+  const rec = r.data.latest_round;
+  if (rec && rec.id !== lastRoundId) lastRoundId = rec.id;
+  renderReport(rec);
+  document.getElementById("startBtn").disabled = roundActive;
+  const msg = document.getElementById("startMsg");
+  if (roundActive) msg.textContent = `第 ${lastRoundId} 轮采集中，一轮未结束前不能发起新轮次`;
+  else if (rec) msg.textContent = `第 ${rec.id} 轮已结束（${rec.status}）`;
+}
+
+refresh();
+pollTimer = setInterval(refresh, 700);
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+services:
+  workers:
+    build: .
+    image: transcode-forensics:latest
+    command: ["/opt/workers/entrypoint.sh"]
+    environment:
+      FORENSICS_DATA_DIR: /data
+      WORKER_NAMES: "worker1 worker2"
+      WORKER_INTERVAL: "0.2"
+    volumes:
+      - forensics-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /data/worker1.pid) && kill -0 $$(cat /data/worker2.pid)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  web:
+    image: transcode-forensics:latest
+    build: .
+    # 与 workers 共享 PID 命名空间，Flask 才能对两个样例进程发 SIGSTOP/SIGCONT
+    pid: "service:workers"
+    command: ["python", "/opt/app/web/app.py"]
+    environment:
+      FORENSICS_DATA_DIR: /data
+      WORKER_NAMES: "worker1 worker2"
+      PORT: "8000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - forensics-data:/data
+    depends_on:
+      workers:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  forensics-data:
