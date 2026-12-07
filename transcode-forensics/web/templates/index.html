@@ -15,16 +15,17 @@
          "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
   header { padding: 18px 24px; border-bottom: 1px solid var(--line); }
   header h1 { margin: 0 0 4px; font-size: 19px; }
-  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; max-width: 1080px; }
   main { padding: 20px 24px; max-width: 1180px; margin: 0 auto;
          display: grid; gap: 18px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .panel { background: var(--panel); border: 1px solid var(--line);
            border-radius: 10px; padding: 16px; }
   .panel h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
-  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px;
+  .kv { display: grid; grid-template-columns: 132px 1fr; gap: 4px 10px;
         font-size: 13px; }
   .kv .k { color: var(--muted); }
+  .kv .v b.num { color: var(--accent); font-size: 15px; }
   .badge { display: inline-block; padding: 1px 9px; border-radius: 999px;
            font-size: 12px; font-weight: 600; }
   .b-running { background: rgba(55,194,122,.15); color: var(--ok); }
@@ -38,16 +39,23 @@
   button.primary { background: var(--accent); border-color: var(--accent);
                    color: #fff; font-weight: 600; }
   button.danger { color: var(--bad); }
+  button.ghost { padding: 5px 10px; font-size: 12px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
   input { width: 100%; background: #0e1620; border: 1px solid var(--line);
           color: var(--text); border-radius: 7px; padding: 8px 10px; font-size: 14px; }
   .delays { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .disk-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .disk-row .field { flex: 1 1 220px; }
+  .quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
   .status-line { font-size: 13px; color: var(--muted); margin-top: 8px;
                  min-height: 20px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 860px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line);
+           white-space: nowrap; }
   th { color: var(--muted); font-weight: 500; }
+  td.wrap { white-space: normal; }
   .verdict { padding: 10px 14px; border-radius: 8px; font-weight: 600;
              margin-bottom: 12px; }
   .verdict.success { background: rgba(55,194,122,.13); color: var(--ok);
@@ -61,33 +69,60 @@
             padding: 10px; max-height: 260px; overflow: auto; }
   .events .t { color: var(--muted); margin-right: 8px; }
   .muted { color: var(--muted); }
+  .warn-text { color: var(--warn); font-weight: 600; }
+  .ok-text { color: var(--ok); }
   .flash { color: var(--warn); font-size: 12px; margin-top: 6px; min-height: 16px; }
   code { background: #0e1620; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
 </style>
 </head>
 <body>
 <header>
   <h1>转码工作进程取证台</h1>
-  <p>队列卡住时核对两个工作进程的现场。可预先暂停进程，设置停顿上限与两路采集延时后发起一轮采集；
-     仅采用两进程同时停稳时的读数，超时或进程退出则报告作废，轮末自动恢复本轮暂停的存活进程。</p>
+  <p>转码与慢盘写盘已解耦：转码每拍只把最新进度放入待写槽，独立 writer 按可配置
+     延时落盘，写入跟不上时每路只保留最新待写进度，转码拍数持续增长。可预先暂停
+     任意一路，设置停顿上限与两路采集延时后发起取证；报告给出两路停稳时的实际任务号
+     与已转帧数（含预暂停一路），到上限仍拿不到准确读数则本轮作废并按原规则恢复。</p>
 </header>
 <main>
   <section class="grid2" id="workers"></section>
 
   <section class="panel">
+    <h2>慢盘模拟配置（现场写盘延时，两路 writer 共用）</h2>
+    <div class="disk-row">
+      <div class="field">
+        <label for="diskDelay">现场文件写入模拟延时（秒，0~30；writer 每写一份 JSON 前等待）</label>
+        <input id="diskDelay" type="number" min="0" max="30" step="0.1" value="0.5">
+      </div>
+      <button class="primary" id="saveDiskBtn">应用写盘延时</button>
+      <span class="status-line" id="diskMsg" style="margin-top:0"></span>
+    </div>
+    <div class="quick">
+      <button class="ghost" data-delay="0">快盘 0s</button>
+      <button class="ghost" data-delay="0.2">轻微慢盘 0.2s</button>
+      <button class="ghost" data-delay="0.8">慢盘 0.8s</button>
+      <button class="ghost" data-delay="3">严重慢盘 3s</button>
+      <button class="ghost" data-delay="8">超时演练 8s</button>
+    </div>
+    <p class="hint">Docker Compose 启动时可用环境变量 <code>WORKER_WRITE_DELAY</code>
+       （或同目录 <code>.env</code>）设置初始值；本面板保存后写入共享卷
+       <code>disk_config.json</code>，writer 下一次写盘即采用，无需重启。</p>
+  </section>
+
+  <section class="panel">
     <h2>发起一轮取证采集（一次只采一轮）</h2>
     <div class="grid2">
       <div>
-        <label for="pauseLimit">本轮停顿上限（秒，从第一条暂停指令起计时）</label>
+        <label for="pauseLimit">本轮停顿上限（秒，从本轮计时起点起覆盖整个轮次）</label>
         <input id="pauseLimit" type="number" min="0.5" max="120" step="0.1" value="5">
       </div>
       <div class="delays">
         <div>
-          <label for="delay1">worker1 采集延时（秒）</label>
+          <label for="delay-worker1">worker1 采集前延时（秒）</label>
           <input id="delay-worker1" type="number" min="0" max="60" step="0.1" value="0">
         </div>
         <div>
-          <label for="delay2">worker2 采集延时（秒）</label>
+          <label for="delay-worker2">worker2 采集前延时（秒）</label>
           <input id="delay-worker2" type="number" min="0" max="60" step="0.1" value="0">
         </div>
       </div>
@@ -100,7 +135,7 @@
   </section>
 
   <section class="panel">
-    <h2>本轮 / 最近一轮报告</h2>
+    <h2>本轮 / 最近一轮取证报告</h2>
     <div id="report"><p class="muted">尚无采集轮次。</p></div>
   </section>
 </main>
@@ -123,20 +158,47 @@ function badge(state) {
   return `<span class="badge b-${state}">${map[state] || state}</span>`;
 }
 
+function fmtTime(ts) {
+  return ts ? new Date(ts * 1000).toLocaleTimeString() : "—";
+}
+
 function renderWorkers(workers) {
   const el = document.getElementById("workers");
   el.innerHTML = workers.map(w => {
     const s = w.state || {};
+    const p = w.pending || {};
+    const ticks = (p.ticks_total != null) ? p.ticks_total
+                : (s.ticks_total != null ? s.ticks_total : null);
+    const writes = (s.writes_ok != null) ? s.writes_ok : null;
+    let lag = null;
+    if (p.ticks_total != null && s.ticks_total != null) {
+      lag = p.ticks_total - s.ticks_total;
+    }
+    const lagHtml = lag === null ? "—"
+      : (lag > 0
+         ? `<span class="warn-text">${lag} 拍（已合并待写，writer 追盘中）</span>`
+         : `<span class="ok-text">0（现场已追平）</span>`);
+    const writerBadge = w.writer_pid
+      ? `<span class="badge b-${w.writer_state === "running" ? "running"
+            : w.writer_state === "stopped" ? "stopped" : "exited"}">`
+        + `${w.writer_pid} ${w.writer_state === "running" ? "写盘中"
+            : w.writer_state}</span>`
+      : "—";
     return `<div class="panel">
       <h2>${w.name} <span style="float:right">${badge(w.proc_state)}</span></h2>
       <div class="kv">
-        <span class="k">PID</span><span>${w.pid ?? "—"}</span>
-        <span class="k">任务号</span><span>${s.task_id ?? "—"}</span>
-        <span class="k">已转帧数</span><span>${s.frames_done ?? "—"}</span>
-        <span class="k">现场更新时间</span>
-        <span>${s.updated_at ? new Date(s.updated_at * 1000).toLocaleTimeString() : "—"}</span>
+        <span class="k">转码实例 PID</span><span class="v">${w.pid ?? "—"}</span>
+        <span class="k">慢盘 writer</span><span class="v">${writerBadge}</span>
+        <span class="k">任务号（落盘现场）</span><span class="v">${s.task_id ?? "—"}</span>
+        <span class="k">已转帧数（落盘现场）</span><span class="v">${s.frames_done ?? "—"}</span>
+        <span class="k">累计转码拍数<br>（当前实例）</span>
+        <span class="v"><b class="num">${ticks ?? "—"}</b></span>
+        <span class="k">成功写盘次数</span>
+        <span class="v"><b class="num">${writes ?? "—"}</b></span>
+        <span class="k">待写滞后</span><span class="v">${lagHtml}</span>
+        <span class="k">现场文件更新时间</span><span class="v">${fmtTime(s.updated_at)}</span>
         <span class="k">页面预暂停</span>
-        <span>${w.manual_paused ? '<span class="badge b-manual">预暂停中</span>' : "否"}</span>
+        <span class="v">${w.manual_paused ? '<span class="badge b-manual">预暂停中</span>' : "否"}</span>
       </div>
       <div class="row">
         <button onclick="pauseWorker('${w.name}')"
@@ -144,7 +206,7 @@ function renderWorkers(workers) {
         <button onclick="resumeWorker('${w.name}')"
           ${w.round_active || w.proc_state !== "stopped" ? "disabled" : ""}>恢复</button>
         <button class="danger" onclick="killWorker('${w.name}')"
-          title="SIGKILL 模拟进程崩溃，看护脚本会自动重新拉起">模拟进程退出</button>
+          title="SIGKILL 模拟转码进程崩溃，看护脚本会自动重新拉起">模拟进程退出</button>
       </div>
     </div>`;
   }).join("");
@@ -159,12 +221,50 @@ async function resumeWorker(name) {
   flash(r.data.error || ""); refresh();
 }
 async function killWorker(name) {
-  if (!confirm(`确认对 ${name} 发送 SIGKILL 模拟进程退出？`)) return;
+  if (!confirm(`确认对 ${name} 的转码主进程发送 SIGKILL 模拟退出？看护脚本会自动重新拉起（拍数/写盘计数按新实例归零）。`)) return;
   const r = await api(`/api/workers/${name}/kill`, { method: "POST" });
   flash(r.data.error || "已发送 SIGKILL，等待看护脚本重新拉起"); refresh();
 }
 function flash(msg) { document.getElementById("flash").textContent = msg || ""; }
 
+// ---- 慢盘写盘延时配置 -------------------------------------------------------
+async function loadDiskConfig() {
+  const r = await api("/api/disk-config");
+  if (r.ok && r.data && r.data.config) {
+    document.getElementById("diskDelay").value = r.data.config.write_delay;
+    const src = r.data.config.source === "config-file" ? "页面配置文件" : "环境变量默认";
+    document.getElementById("diskMsg").textContent =
+      `当前生效 ${r.data.config.write_delay}s（来源：${src}）`;
+  }
+}
+async function saveDiskConfig(delayOverride) {
+  const input = document.getElementById("diskDelay");
+  const value = delayOverride != null ? delayOverride : parseFloat(input.value);
+  if (isNaN(value) || value < 0 || value > 30) {
+    document.getElementById("diskMsg").textContent = "延时需为 0~30 秒的数字";
+    return;
+  }
+  input.value = value;
+  const btn = document.getElementById("saveDiskBtn");
+  btn.disabled = true;
+  const r = await api("/api/disk-config", {
+    method: "POST", body: JSON.stringify({ write_delay: value })
+  });
+  btn.disabled = false;
+  if (!r.ok) {
+    document.getElementById("diskMsg").textContent = r.data.error || "保存失败";
+    return;
+  }
+  document.getElementById("diskMsg").textContent =
+    `已生效 ${value}s：两路 writer 下一次写盘即采用（转码不阻塞，拍数继续增长）`;
+  refresh();
+}
+document.getElementById("saveDiskBtn").addEventListener("click", () => saveDiskConfig());
+document.querySelectorAll(".quick button[data-delay]").forEach(b => {
+  b.addEventListener("click", () => saveDiskConfig(parseFloat(b.dataset.delay)));
+});
+
+// ---- 取证轮次 ---------------------------------------------------------------
 async function startRound() {
   const delays = {};
   for (const n of WORKERS) delays[n] = parseFloat(document.getElementById(`delay-${n}`).value) || 0;
@@ -184,29 +284,34 @@ document.getElementById("startBtn").addEventListener("click", startRound);
 function renderReport(rec) {
   const el = document.getElementById("report");
   if (!rec) { el.innerHTML = '<p class="muted">尚无采集轮次。</p>'; return; }
-  const verdictMap = { running: "采集中…", success: "成功：读数有效",
+  const verdictMap = { running: "采集中…", success: "成功：两路停稳准确读数有效",
                        failed: "失败：本轮报告作废" };
   let html = `<div class="verdict ${rec.status}">第 ${rec.id} 轮：${verdictMap[rec.status]}` +
              (rec.reason ? ` — ${rec.reason}` : "") + `</div>`;
 
-  html += `<table><thead><tr><th>进程</th><th>预检状态</th><th>任务号</th>
-           <th>已转帧数</th><th>读数时刻(s)</th><th>本轮实际停顿(s)</th>
-           <th>轮末恢复</th></tr></thead><tbody>`;
+  html += `<div class="table-wrap"><table><thead><tr><th>进程</th>
+           <th>预检状态</th><th>实际任务号<br>（停稳时）</th><th>已转帧数<br>（停稳时）</th>
+           <th>累计拍数</th><th>成功写盘</th><th>读数时刻(s)</th>
+           <th>轮询次数</th><th>本轮实际停顿(s)</th><th>轮末恢复</th></tr></thead><tbody>`;
   for (const n of WORKERS) {
     const rd = rec.readings ? rec.readings[n] : null;
     html += `<tr>
       <td>${n}</td>
       <td>${rec.preflight[n] || "—"}</td>
-      <td>${rd ? rd.task_id : "—"}</td>
-      <td>${rd ? rd.frames_done : "—"}</td>
+      <td>${rd ? `<b>${rd.task_id}</b>` : "—"}</td>
+      <td>${rd ? `<b>${rd.frames_done}</b>` : "—"}</td>
+      <td>${rd && rd.ticks_total != null ? rd.ticks_total : "—"}</td>
+      <td>${rd && rd.writes_ok != null ? rd.writes_ok : "—"}</td>
       <td>${rd ? rd.read_elapsed : "—"}</td>
+      <td>${rd && rd.poll_attempts != null ? rd.poll_attempts : "—"}</td>
       <td>${rec.pause_durations[n] ?? "—"}</td>
       <td>${n in rec.resumed ? (rec.resumed[n] ? "已 SIGCONT 恢复"
             : "未恢复（原暂停/已退出）") : "—"}</td></tr>`;
   }
-  html += `</tbody></table>`;
+  html += `</tbody></table></div>`;
   html += `<p class="muted" style="margin:10px 0 6px">停顿上限 ${rec.pause_limit}s；
-           采集延时：${WORKERS.map(n => `${n}=${rec.delays[n]}s`).join("，")}</p>`;
+           采集前延时：${WORKERS.map(n => `${n}=${rec.delays[n]}s`).join("，")}；
+           读数采信条件：读取瞬间转码主进程为 T 态且现场 JSON 拍数与最新待写槽一致。</p>`;
   html += `<div class="events">` + rec.events.map(e =>
     `<div><span class="t">+${e.t}s</span>${e.message}</div>`).join("") + `</div>`;
   el.innerHTML = html;
@@ -226,6 +331,7 @@ async function refresh() {
   else if (rec) msg.textContent = `第 ${rec.id} 轮已结束（${rec.status}）`;
 }
 
+loadDiskConfig();
 refresh();
 pollTimer = setInterval(refresh, 700);
 </script>

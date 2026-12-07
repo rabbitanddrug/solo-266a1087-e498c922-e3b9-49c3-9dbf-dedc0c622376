@@ -7,11 +7,17 @@ services:
       FORENSICS_DATA_DIR: /data
       WORKER_NAMES: "worker1 worker2"
       WORKER_INTERVAL: "0.2"
+      # 现场写盘的模拟延时（秒）：writer 每写一份现场 JSON 前模拟慢盘服务时间。
+      # 可在启动前用环境变量或同目录 .env 覆盖，例如：
+      #   WORKER_WRITE_DELAY=2 docker compose up --build
+      # 页面“慢盘模拟配置”面板也可在运行时通过共享卷上的 disk_config.json 调整。
+      WORKER_WRITE_DELAY: "${WORKER_WRITE_DELAY:-0.5}"
     volumes:
       - forensics-data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 $$(cat /data/worker1.pid) && kill -0 $$(cat /data/worker2.pid)"]
+      # 两路的转码主进程与慢盘 writer 进程都在才算健康
+      test: ["CMD-SHELL", "kill -0 $$(cat /data/worker1.pid) && kill -0 $$(cat /data/worker2.pid) && kill -0 $$(cat /data/worker1.writer.pid) && kill -0 $$(cat /data/worker2.writer.pid)"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -19,13 +25,16 @@ services:
   web:
     image: transcode-forensics:latest
     build: .
-    # 与 workers 共享 PID 命名空间，Flask 才能对两个样例进程发 SIGSTOP/SIGCONT
+    # 与 workers 共享 PID 命名空间，Flask 才能对两个样例转码主进程发
+    # SIGSTOP/SIGCONT（writer 进程无需也不应被暂停）
     pid: "service:workers"
     command: ["python", "/opt/app/web/app.py"]
     environment:
       FORENSICS_DATA_DIR: /data
       WORKER_NAMES: "worker1 worker2"
       PORT: "8000"
+      # 作为页面磁盘延时配置在 disk_config.json 缺失时的初始/兜底显示值
+      WORKER_WRITE_DELAY: "${WORKER_WRITE_DELAY:-0.5}"
     ports:
       - "8000:8000"
     volumes:
